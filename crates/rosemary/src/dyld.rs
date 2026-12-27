@@ -1652,35 +1652,43 @@ pub fn inserted_libraries<S: machish::spec::MachSpec + 'static>(
     bytes: &[u8],
     spec: S,
 ) -> Vec<String> {
-    let host = std::env::var("ROSEMARY_DYLD_INSERT_LIBRARIES").ok();
+    let host = library_list(std::env::var("ROSEMARY_DYLD_INSERT_LIBRARIES").ok());
     // Under the native libc the guest's environment is this process's, whose
     // DYLD_INSERT_LIBRARIES the host's dyld has already loaded into Rosemary:
     // it stops a process whose inserted library has no slice for it. Inserting
     // the guest's slice too would load a universal library twice, as with
     // Steam's overlay.
-    let guest = darwin::libc_backend::using_builtin()
-        .then(|| darwin::guest_env_var("DYLD_INSERT_LIBRARIES"))
-        .flatten();
-    let requested: Vec<String> = host
+    let guest = library_list(
+        darwin::libc_backend::using_builtin()
+            .then(|| darwin::guest_env_var("DYLD_INSERT_LIBRARIES"))
+            .flatten(),
+    );
+    if host.is_empty() && guest.is_empty() {
+        return Vec::new();
+    }
+    let restricted = machish::image::MachObject::parse_any(bytes, spec)
+        .is_ok_and(|obj| obj.restricts_dyld_environment());
+    if !restricted {
+        return [host, guest].concat();
+    }
+    // Only the host may override the restriction: the guest's own request is
+    // what the hardened runtime exists to refuse.
+    let forced = std::env::var("ROSEMARY_DYLD_INSERT_FORCE").is_ok_and(|value| value == "1");
+    let accepted = if forced { host } else { Vec::new() };
+    if accepted.is_empty() || !guest.is_empty() {
+        eprintln!("rosemary: DYLD_INSERT_LIBRARIES ignored: the image is hardened or restricted");
+    }
+    accepted
+}
+
+fn library_list(variable: Option<String>) -> Vec<String> {
+    // dyld separates entries with colons only: a path may contain spaces.
+    variable
         .iter()
-        .chain(guest.iter())
-        // dyld separates entries with colons only: a path may contain spaces.
         .flat_map(|list| list.split(':'))
         .filter(|lib| !lib.is_empty())
         .map(str::to_string)
-        .collect();
-    if requested.is_empty() {
-        return requested;
-    }
-    match machish::image::MachObject::parse_any(bytes, spec) {
-        Ok(obj) if obj.restricts_dyld_environment() => {
-            eprintln!(
-                "rosemary: DYLD_INSERT_LIBRARIES ignored: the image is hardened or restricted"
-            );
-            Vec::new()
-        }
-        _ => requested,
-    }
+        .collect()
 }
 
 /// A source that searches the guest's `DYLD_LIBRARY_PATH` before anything else
