@@ -18,6 +18,24 @@ bundle resource lookup apply. Invalid bundles report an error.
 
 Binaries and apps installed in the prefix take priority over host filesystem paths. Think of this as a sort of "overlay" - if `/Applications/MyApp.app` is present in your prefix, Rosemary prioritizes the prefix first. If not, it will search the host filesystem for that directory.
 
+## Lowest Roblox graphics settings
+
+`tools/roblox-potato.py` writes a preset to the player's own
+`ClientSettings/ClientAppSettings.json`; Rosemary itself does not read it:
+
+```sh
+tools/roblox-potato.py /path/to/Roblox.app
+tools/roblox-potato.py --remove /path/to/Roblox.app
+```
+
+It sets graphics quality (FRM), texture quality, MSAA samples and the CSG level
+of detail switching distances to 1, grass distances to 0, pauses the voxelizer
+(which freezes voxel lighting) and makes the sky gray. Other flags in the file
+are kept, but `--remove` deletes the preset's flags rather than restoring
+earlier values. Restart Roblox afterwards, and run it again after a Roblox
+update, which replaces the bundle. Roblox decides which flags the player honors
+and may change that at any time.
+
 ## Compiling ahead of time
 
 The `emulated` backend keeps an on-disk cache of x86-64 code compiled ahead of time
