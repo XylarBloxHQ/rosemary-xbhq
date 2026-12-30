@@ -5102,6 +5102,26 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(target_os = "macos", ignore = "SDL video requires the main thread")]
+    fn file_dialog_uses_sheet_or_key_window_instead_of_creation_order() {
+        if !sdl3::isolated::run_here_with_dummy_video() {
+            return;
+        }
+        let first = titled_window();
+        let second = titled_window();
+        set_key_window(second);
+        assert_eq!(crate::panel::dialog_window(std::ptr::null_mut()), unsafe {
+            sdl_window(second)
+        });
+        assert_eq!(crate::panel::dialog_window(first), unsafe {
+            sdl_window(first)
+        });
+        set_key_window(std::ptr::null_mut());
+        objc::arc::release(second);
+        objc::arc::release(first);
+    }
+
+    #[test]
     #[cfg_attr(
         target_os = "macos",
         ignore = "SDL's Cocoa video needs the main thread, which libtest gives no test"

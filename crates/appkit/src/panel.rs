@@ -166,7 +166,23 @@ unsafe extern "C" fn dealloc(receiver: Id, sel: Sel) {
 
 /// `-runModal`: the desktop's file chooser, through SDL, with the main loop
 /// turning in the modal panel mode until it answers.
-unsafe extern "C" fn run_modal(receiver: Id, _sel: Sel) -> i64 {
+pub(crate) fn dialog_window(sheet: Id) -> sdl3::Window {
+    let active = [sheet, crate::window::key_window()]
+        .into_iter()
+        .chain(crate::window::front_to_back());
+    for candidate in active {
+        let window = unsafe { crate::window::sdl_window(candidate) };
+        if !window.is_null() {
+            return window;
+        }
+    }
+    crate::window::sdl_windows()
+        .first()
+        .copied()
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn run_modal_on(receiver: Id, sheet: Id) -> i64 {
     let (kind, filters, start) = with(receiver, |panel| {
         let kind = match (panel.save, panel.directories && !panel.files) {
             (true, _) => sdl3::dialog::Kind::Save,
@@ -190,10 +206,7 @@ unsafe extern "C" fn run_modal(receiver: Id, _sel: Sel) -> i64 {
         }
         (kind, filters, start)
     });
-    let window = crate::window::sdl_windows()
-        .first()
-        .copied()
-        .unwrap_or(std::ptr::null_mut());
+    let window = dialog_window(sheet);
     let Some(answer) = sdl3::dialog::show(kind, window, &filters, start.as_deref()) else {
         eprintln!(
             "rosemary: appkit: no file chooser is available ({}); the panel is answered as cancelled",
@@ -239,11 +252,13 @@ unsafe extern "C" fn run_modal(receiver: Id, _sel: Sel) -> i64 {
     response
 }
 
+unsafe extern "C" fn run_modal(receiver: Id, _sel: Sel) -> i64 {
+    run_modal_on(receiver, std::ptr::null_mut())
+}
+
 // FIXME (ACCURACY): the chooser runs modally here and the handler is called
 // before this returns; Apple returns at once and calls it later.
-unsafe extern "C" fn begin(receiver: Id, sel: Sel, handler: Id) {
-    // SAFETY: as `-runModal`.
-    let response = unsafe { run_modal(receiver, sel) };
+fn finish_begin(handler: Id, response: i64) {
     // SAFETY: `void (^)(NSModalResponse)`, as the selector declares.
     if let Some(f) = unsafe { crate::animation::invoke(handler) } {
         unsafe {
@@ -253,8 +268,12 @@ unsafe extern "C" fn begin(receiver: Id, sel: Sel, handler: Id) {
     }
 }
 
-unsafe extern "C" fn begin_sheet(receiver: Id, sel: Sel, _window: Id, handler: Id) {
-    unsafe { begin(receiver, sel, handler) };
+unsafe extern "C" fn begin(receiver: Id, _sel: Sel, handler: Id) {
+    finish_begin(handler, run_modal_on(receiver, std::ptr::null_mut()));
+}
+
+unsafe extern "C" fn begin_sheet(receiver: Id, _sel: Sel, window: Id, handler: Id) {
+    finish_begin(handler, run_modal_on(receiver, window));
 }
 
 fn file_url(path: &str) -> Id {
